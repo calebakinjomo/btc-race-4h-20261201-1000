@@ -10,13 +10,11 @@ A momentum scalper for the [make.fun BTC scalp race](https://make.fun/bounty/btc
 
 A full-size round trip costs ~13 bps while a single minute moves ~7.5 bps, so a
 scalper has to ride the 15–60 minute moves, not the 1-minute noise. RidgeScalp
-enters when the 15-bar return clears +25 bps with the fast EMA (5) above the
-slow EMA (20), then scales in — up to 8 lots of $100 — while the 5-bar return
-keeps confirming, and scales out in slices: one lot at +40 bps, half the rest
-at +60 bps, the remainder on a trailing stop once the position has peaked
-+40 bps, a hard stop at −25 bps, or a 120-bar time stop. A hard-stop or
-time-stop exit starts a 20-bar cooldown so the bot does not bleed straight
-back into the same chop.
+enters when the 15-bar return clears +25 bps — that return already IS the
+momentum signal, so no lagging EMA cross is asked for on top of it (the
+EMA(5)>EMA(20) filter was tested and removed in the revision: it only delayed
+entries, costing $2.58 of dev PnL and $2.58 of drawdown for the same 149
+trades). It then scales in — up to 8 lots of $100 — while the 5-bar return
 
 Two engine rules shape the design: a partial sell is refused when the slice is
 worth under the $100 minimum notional, so partial exits only fire when the
@@ -28,17 +26,19 @@ no files, no randomness — two runs on the same bars produce identical orders.
 
 ## Dev result (kit dev window, 1,440 bars)
 
-- Net PnL **+$2.24** (dev gate: > $0 ✓)
+- Net PnL **+$4.82** (dev gate: > $0 ✓)
 - **149 trades**, per-4h-block **[20, 20, 23, 36, 24, 26]** — clears the
   race's 20-trade bar in every dev block, but only just in the two chop blocks
-- Win rate 0.27, max drawdown $13.90 (1.39%), fees $8.08
+- Win rate 0.27, max drawdown $11.32 (1.13%), fees $8.08
 - Deterministic: two `grade-local` runs give byte-identical action logs
-  (`action_log_sha256 927152acb4f0fee9334472fdbf93c4f6624b7ce1a5a4567c72daefa91b984ee4`)
+  (`action_log_sha256 d6a1cf5ac239742e05df013bfda88656e805f2adb7812c51fa93702c81150961`)
 
 Honest caveat: the PnL is thin and regime-dependent — the chop blocks lose
-~$6–7 each and the trend blocks have to earn it back — and single-parameter
+~$4–6 each and the trend blocks have to earn it back — and single-parameter
 moves flip the dev PnL by several dollars either way, so the race outcome is
-uncertain.
+uncertain. No variant tested lifts the chop-block trade counts safely above
+20 without breaking the dev gate (see the revision notes in the tracking
+file), so the 20-trade floor in a chop-like race window remains the main risk.
 
 ## Run
 
