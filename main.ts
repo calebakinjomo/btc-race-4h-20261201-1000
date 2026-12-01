@@ -3,8 +3,10 @@
 // Idea: BTC's 1-minute bars carry mild positive autocorrelation, but a full-size
 // round trip costs ~13 bps while a single minute moves ~7.5 bps, so a scalper has
 // to ride the 15–60 minute moves, not the 1-minute noise. RidgeScalp enters when
-// the 15-bar return clears +25 bps with the fast EMA above the slow EMA, then
-// scales in — up to 8 lots of $100 — while the 5-bar return keeps confirming, and
+// the 15-bar return clears +25 bps — that return already IS the momentum signal,
+// so no lagging EMA cross is asked for on top of it (the EMA(5)>EMA(20) filter
+// was tested and removed in the revision: it only delayed entries, costing
+// $2.58 of dev PnL and $2.58 of drawdown for the same 149 trades). It then
 // scales out in slices: one lot at +40 bps, half the rest at +60 bps, the remainder
 // on a trailing stop once the position has peaked +40 bps, a hard stop at −25 bps,
 // or a 120-bar time stop. A hard-stop or time-stop exit starts a 20-bar cooldown
@@ -15,14 +17,14 @@
 // files, no randomness — two runs on the same bars produce identical orders.
 //
 // Backtested on the kit dev window (1,440 bars, 2026-11-30 11:00 → 2026-12-01
-// 11:00 UTC, +2.90% drift) with a harness-exact replay: net PnL +$2.24, 149
-// trades, per-4h-block trades [20, 20, 23, 36, 24, 26], max drawdown $13.90
-// (1.39%). Two engine rules shape the design and are modelled exactly: a partial
+// 11:00 UTC, +2.90% drift) with a harness-exact replay: net PnL +$4.82, 149
+// trades, per-4h-block trades [20, 20, 23, 36, 24, 26], max drawdown $11.32
+// (1.13%). Two engine rules shape the design and are modelled exactly: a partial
 // sell is refused when the slice is worth under the $100 minimum notional, so
 // partial exits only fire when the slice clears it; and the harness flatten at
 // the end is not a counted trade. The trade count clears the race's 20-trade
 // bar in every dev block, but only just in the two chop blocks (20 each); the
-// PnL is thin and regime-dependent — the chop blocks lose ~$6–7 each and the
+// PnL is thin and regime-dependent — the chop blocks lose ~$4–6 each and the
 // trend blocks have to earn it back — so the race outcome is honestly uncertain,
 // and single-parameter moves flip the dev PnL by several dollars either way.
 
@@ -32,12 +34,9 @@ import type { BarsState, Batch, OrderInput } from './vendor/makefun-bars.ts';
 const SYMBOL = 'CBBTC';
 const BPS = 10_000n;
 
-// Entry: 15-bar return and EMA confirmation.
+// Entry: 15-bar return.
 const LOOKBACK = 15;
 const ENTRY_BPS = 25n;
-const EMA_FAST_SPAN = 5;
-const EMA_SLOW_SPAN = 20;
-const EMA_SCALE = 1_000_000n;
 
 // Sizing: $100 lots (the race minimum), at most 8 lots ($800) in one position.
 const LOT_USDC = 100_000_000n; // $100 in micro-USDC
@@ -60,17 +59,11 @@ const MAX_SLIPPAGE_BPS = 100; // 1% — a 1-minute move never gets near this
 
 // Position bookkeeping, all derived from the fills the harness reports back.
 let closes: bigint[] = [];
-let emaFast = 0n;
-let emaSlow = 0n;
 let lots = 0;
 let peakBps = 0n;
 let heldBars = 0;
 let lastAddSeq = -1000;
 let cooldown = 0;
-
-function emaUpdate(prev: bigint, price: bigint, span: number): bigint {
-  return prev + ((price * EMA_SCALE - prev) * 2n) / BigInt(span + 1);
-}
 
 function buy(state: BarsState, orders: OrderInput[]): void {
   const room = state.weightRoom(SYMBOL);
@@ -121,12 +114,6 @@ await runBars({
 
     closes.push(close);
     const seq = state.seq;
-    if (emaFast === 0n) {
-      emaFast = close * EMA_SCALE;
-      emaSlow = close * EMA_SCALE;
-    }
-    emaFast = emaUpdate(emaFast, close, EMA_FAST_SPAN);
-    emaSlow = emaUpdate(emaSlow, close, EMA_SLOW_SPAN);
     if (cooldown > 0) cooldown -= 1;
 
     const orders: OrderInput[] = [];
@@ -139,7 +126,7 @@ await runBars({
       if (seq >= LOOKBACK && cooldown === 0) {
         const back = closes[seq - LOOKBACK];
         const ret = ((close - back) * BPS) / back;
-        if (ret >= ENTRY_BPS && emaFast > emaSlow) buy(state, orders);
+        if (ret >= ENTRY_BPS) buy(state, orders);
       }
       return orders;
     }
